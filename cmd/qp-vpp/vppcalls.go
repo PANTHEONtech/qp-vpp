@@ -175,8 +175,8 @@ func (s *vppStream) configureWireguardPeer(wgIfIdx interface_types.InterfaceInde
 	if err != nil {
 		return fmt.Errorf("failed to set the wireguard peer %s, failed to parse: %v", endpointIP, err)
 	}
-	err = s.SendMsg(&wireguard.WireguardPeerAdd{
-		Peer: wireguard.WireguardPeer{
+	err = s.SendMsg(&wireguard.WireguardPeerAddV2{
+		Peer: wireguard.WireguardPeerV2{
 			SwIfIndex:           wgIfIdx,
 			PresharedKey:        parseKey(psk),
 			PresharedKeySet:     true,
@@ -191,7 +191,7 @@ func (s *vppStream) configureWireguardPeer(wgIfIdx interface_types.InterfaceInde
 	if err != nil {
 		return fmt.Errorf("failed to set the wireguard peer: %v", err)
 	}
-	setWgPeerReply := reply.(*wireguard.WireguardPeerAddReply)
+	setWgPeerReply := reply.(*wireguard.WireguardPeerAddV2Reply)
 	if setWgPeerReply.Retval != 0 {
 		return fmt.Errorf("failed to set the wireguard peer: error code %v", setWgPeerReply.Retval)
 	}

@@ -7,7 +7,9 @@ fi
 
 echo "Deleting old containers and starting new ..."
 docker rm -f vpp1 vpp2
+docker network rm wireguard-net
 
+docker network create wireguard-net --subnet 172.30.0.0/24
 docker run -id --privileged --name vpp1 --net wireguard-net --ip 172.30.0.2 --cap-add=NET_ADMIN --sysctl net.ipv4.ip_forward=1 vpp:wireguard
 docker run -id --privileged --name vpp2 --net wireguard-net --ip 172.30.0.3 --cap-add=NET_ADMIN --sysctl net.ipv4.ip_forward=1 vpp:wireguard
 

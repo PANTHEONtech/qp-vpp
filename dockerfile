@@ -1,6 +1,7 @@
 FROM ubuntu:22.04
 
-ARG VPP_VERSION=v23.06
+# v26.06-rc0~469-gde8c4c80c
+ARG VPP_VERSION=de8c4c80ceeef631f85672fdf3f0ffe7c86de634
 ENV DEBIAN_FRONTEND=noninteractive
 
 COPY cmd/qp-vpp/qp-vpp /bin/qp-vpp
@@ -8,6 +9,7 @@ COPY cmd/qp-vpp/qp-vpp /bin/qp-vpp
 RUN apt-get update && apt-get install -y \
     git \
     build-essential \
+    clang-12 \
     ninja-build \
     cmake \
     python3 \
@@ -24,13 +26,15 @@ RUN apt-get update && apt-get install -y \
     iputils-ping \
     && rm -rf /var/lib/apt/lists/*
 
+ENV CC=clang-12
+ENV CXX=clang++-12
+
 WORKDIR /opt
 RUN git clone https://github.com/FDio/vpp.git
 WORKDIR /opt/vpp
 
 RUN git checkout ${VPP_VERSION}
-COPY wireguard.patch /opt/vpp/wireguard.patch
-RUN git apply wireguard.patch
+RUN git submodule update --init --recursive
 
 RUN ./configure
 RUN ninja install
