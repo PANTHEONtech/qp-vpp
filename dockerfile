@@ -4,7 +4,7 @@ FROM ubuntu:22.04
 ARG VPP_VERSION=de8c4c80ceeef631f85672fdf3f0ffe7c86de634
 ENV DEBIAN_FRONTEND=noninteractive
 
-COPY cmd/qp-vpp/qp-vpp /bin/qp-vpp
+COPY /bin/qp-vpp /bin/qp-vpp
 
 RUN apt-get update && apt-get install -y \
     git \
