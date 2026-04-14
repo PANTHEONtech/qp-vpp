@@ -58,43 +58,62 @@ func main() {
 	fmt.Printf("VPP index %d\n", *vppIndex)
 	switch *vppIndex {
 	case 1:
+		var entropy []byte
 		// VPP-1 reads the entropy stream using Qrypt API and shares it with the VPP-2.
 		// TODO: figure out how to get the same entropy stream on both sides only using Qrypt API (beacons, session IDs?)
 		qp = newQP1(s)
-		fmt.Print("Reading quantum entropy\n")
-		entropy, err := getEntropy()
+		fmt.Print("VPP-1: Reading quantum entropy\n")
+		entropy, err = getEntropy()
 		if err != nil {
-			fmt.Println("failed to get entropy stream from VPP 1: ", err)
+			fmt.Println("VPP-1: failed to get entropy stream: ", err)
 		}
 		var resp *http.Response
-		fmt.Print("Sharing quantum entropy with VPP 2\n")
+		fmt.Print("VPP-1: Sharing quantum entropy with VPP-2\n")
 		resp, err = http.Post("http://172.30.0.3:7007", "application/json", bytes.NewBuffer(entropy))
 		if err != nil {
-			fmt.Println("failed to send entropy stream from VPP 1: ", err)
+			fmt.Println("VPP-1: failed to send entropy stream to VPP-2: ", err)
 			os.Exit(1)
 		}
 		var es EntropyStream
-		_ = json.Unmarshal(entropy, &es)
-		qp.pskKey, _ = es.derivePSK()
-		defer resp.Body.Close()
+		if err = json.Unmarshal(entropy, &es); err != nil {
+			fmt.Println("VPP-1: failed to unmarshall VPP-2 reply: ", err)
+			os.Exit(1)
+		}
+		if qp.pskKey, err = es.derivePSK(); err != nil {
+			fmt.Println("VPP-1: failed to derive psk key: ", err)
+			os.Exit(1)
+		}
+		defer func() {
+			if err = resp.Body.Close(); err != nil {
+				fmt.Println("VPP-1: failed to close the response body: ", err)
+				os.Exit(1)
+			}
+		}()
 	case 2:
 		// VPP-2 constructs the PSK key using the entropy stream retrieved from VPP-1
 		qp = newQP2(s)
 		keyChan := make(chan string)
-		fmt.Print("Receiving quantum entropy from VPP 2\n")
+		fmt.Print("VPP-2: Receiving quantum entropy from VPP-1\n")
 		go func() {
 			if err = http.ListenAndServe(":7007", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var resp EntropyStream
 				body, _ := io.ReadAll(r.Body)
 				if err = json.Unmarshal(body, &resp); err != nil {
-					fmt.Print("failed to parse JSON: %w", err)
+					fmt.Print("VPP-2: failed to parse JSON: %w", err)
 					os.Exit(1)
 				}
-				_, _ = w.Write([]byte("OK"))
-				pskKey, _ := resp.derivePSK()
+				if _, err = w.Write([]byte("OK")); err != nil {
+					fmt.Println("VPP-2: failed to write response: ", err)
+					os.Exit(1)
+				}
+				var pskKey string
+				if pskKey, err = resp.derivePSK(); err != nil {
+					fmt.Println("VPP-2: failed to derive psk key: ", err)
+					os.Exit(1)
+				}
 				keyChan <- pskKey
 			})); err != nil {
-				fmt.Println("failed to receive entropy stream from VPP 1 ")
+				fmt.Println("VPP-2: failed to receive entropy stream from VPP-1 ")
 				os.Exit(1)
 			}
 		}()
@@ -105,22 +124,22 @@ func main() {
 	}
 
 	// Leak the key for demo purposes
-	fmt.Printf("Generated PSK key %s\n", qp.pskKey)
+	fmt.Printf("VPP-%d: Generated PSK key %s\n", *vppIndex, qp.pskKey)
 
 	// Configure VPP + wireguard peer with PSK
-	fmt.Printf("Configuring AF-packet ...\n")
+	fmt.Printf("VPP-%d: Configuring AF-packet ...\n", *vppIndex)
 	_, err = qp.s.configureAfPacket(qp.hostIfName, qp.hostIfIP)
 	if err != nil {
 		fmt.Println(err)
 		os.Exit(1)
 	}
-	fmt.Printf("Configuring wireguard ...\n")
+	fmt.Printf("VPP-%d: Configuring wireguard ...\n", *vppIndex)
 	wgIfIdx, err := qp.s.configureWireguard(qp.wireguardIfIP, qp.wireguardSrcIP, qp.privateKey)
 	if err != nil {
 		fmt.Println(err)
 		os.Exit(1)
 	}
-	fmt.Printf("Configuring peer ...\n")
+	fmt.Printf("VPP-%d: Configuring peer ...\n", *vppIndex)
 	err = qp.s.configureWireguardPeer(wgIfIdx, qp.wireguardPeerIP, qp.endpointIP, qp.pskKey, qp.publicKey)
 	if err != nil {
 		fmt.Println(err)
@@ -131,7 +150,7 @@ func main() {
 		fmt.Println(err)
 		os.Exit(1)
 	}
-	fmt.Printf("Done\n")
+	fmt.Printf("VPP-%d: Done\n", *vppIndex)
 }
 
 // QP VPP 1

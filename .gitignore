@@ -1,2 +1,3 @@
 .idea
-/cmd/qp-vpp/qp-vpp
+binapi-generator
+qp-vpp

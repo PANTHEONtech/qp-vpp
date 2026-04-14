@@ -1,44 +1,47 @@
-# Quantum-proof VPP
+# Quantum-Proof VPP
 
-The idea is to use the entropy stream to generate pre-shared key, that would be provided to each wireguard peer. PSK is
-optional parameter that offers further wireguard traffic encryption, and provisioning it using entropy stream-generated
-provides protection against threat from quantum computers.
+This demo uses an entropy stream to derive a pre-shared key (PSK) for each WireGuard peer. In WireGuard, the PSK is an
+optional parameter that adds an extra layer of encryption on top of the standard key exchange. Deriving it from a
+quantum-safe entropy source is intended to improve resistance against future quantum-computing threats.
 
-Current caveats:
-* The entropy stream is being shared between endpoints, as there seems to be no beacon/sesson ID in free-tier Qrypt API
-  that would ensure the same entropy being retrieved on independent nodes. Without the input key material (that is 
-  currently hardcoded) the stream itself is useless, but this is not the best approach.
-* VPP wireguard plugin does not support PSK. Until the patch is accepted, `wireguard.patch` is applied to the container
-  node.
+## Current Caveats
 
-Further work: 
-* The PSK is supposed to be rotated. With the current setup, wireguard would have to recreate the tunnel and re-do
-  handshake with the new PSK. 
+- The entropy stream is currently shared directly between endpoints. The free-tier Qrypt API does not appear to provide
+  a beacon or session ID that would let independent nodes retrieve the same entropy stream on their own.
 
-## How to run the demo
+## Future Work
 
-1. Build the `qp-vpp` binary. Go into cmd/qp-vpp and run `go build`
-2. Build the docker image with `docker build .`. Image is build with VPP which API is compatible with the one in the 
-   repository, the wireguard patch is applied and necessary files (binary, startup.conf) are copied inside. When the 
-   image is built, tag it `docker tag <image-id> vpp:wireguard` (or whatever you like, but then don't forget to change 
-   the image tag in `demo.sh`)
-3. Start the demo `sudo ./demo.sh`
+- The PSK should be rotated periodically.
+- With the current setup, rotating the PSK would require WireGuard to recreate the tunnel and perform a new handshake
+  using the updated key.
 
-The demo does the following:
-1. Starts two VPP endpoints, VPP1 & VPP 2
-2. VPP2 will open a server, and waits for the entropy stream
-3. VPP1 fetches the entropy stream from Qrypt and passes it to VPP2
-4. Both configure wireguard interface and peer with the PSK generated from the entropy stream. All interface names, IP 
-   addresses, public and private keys are hardcoded so don't worry about that.
-5. Both VPPs ping each other to make sure the connection works.
+## How to Run the Demo
 
-You can then look into both containers and inspect the configuration by yourself.
+1. Run `make build-qp-vpp` to build the qp-vpp binary
+2. Build the qp-vpp docker container with `make build-qp-vpp-image`. The VPP version with wireguard-psk feature enabled
+   is pre-configured. The image is tagged as `vpp:wireguard`
+3. Start the demo `make run-demo`
+
+## What the Demo Does
+
+1. Starts two VPP endpoints: vpp1 and vpp2.
+2. vpp2 starts a server and waits for the entropy stream.
+3. vpp1 fetches the entropy stream from Qrypt and forwards it to vpp2.
+4. Both endpoints configure a WireGuard interface and peer using a PSK derived from the entropy stream.
+5. The demo verifies connectivity by having both VPP instances ping each other.
+
+All interface names, IP addresses, and public/private keys are hardcoded for the purpose of the demo.
+
+## Inspect the Running Demo
+
+Open a shell inside the containers:
+
 ```
 docker exec vpp1 bash
 docker exec vpp2 bash
 ```
 
-Or
+Or inspect the VPP configuration directly:
 
 ```
 docker exec vpp1 vppctl sh int
