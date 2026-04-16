@@ -1,4 +1,4 @@
-package main
+package vpp
 
 import (
 	"context"
@@ -15,42 +15,47 @@ import (
 
 	"go.fd.io/govpp"
 	"go.fd.io/govpp/api"
+	"go.fd.io/govpp/core"
 )
 
-type vppStream struct {
+// Stream is the API link between the client and VPP
+type Stream struct {
 	api.Stream
 }
 
-func newVppStream(target string) (*vppStream, error) {
-	connection, err := govpp.Connect(target)
+// NewStream asynchronously connects to VPP API socket
+func NewStream(target string) (*Stream, error) {
+	connection, connChan, err := govpp.AsyncConnect(target, 5, 5)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect VPP: %v", err)
 	}
-	s := new(vppStream)
+	e := <-connChan
+	if e.State != core.Connected {
+		return nil, fmt.Errorf("cannot async connect to VPP: '%s'", e.State)
+	}
+	s := new(Stream)
 	if s.Stream, err = connection.NewStream(context.Background()); err != nil {
 		return nil, fmt.Errorf("failed to create VPP stream: %v", err)
 	}
 	return s, nil
 }
 
-func (s *vppStream) close() error {
-	if err := s.Close(); err != nil {
-		return fmt.Errorf("failed to close VPP stream: %v", err)
-	}
-	return nil
-}
-
-func (s *vppStream) configureAfPacket(hostName, hostIP string) (interface_types.InterfaceIndex, error) {
+// ConfigureAfPacket creates an af-packet interface and configures it's links state and IP address
+func (s *Stream) ConfigureAfPacket(hostName, hostIP string) (interface_types.InterfaceIndex, error) {
 	// create
-	err := s.SendMsg(&af_packet.AfPacketCreateV2{
+	err := s.SendMsg(&af_packet.AfPacketCreateV3{
+		Mode:            af_packet.AF_PACKET_API_MODE_ETHERNET,
 		HostIfName:      hostName,
 		UseRandomHwAddr: true,
 	})
+	if err != nil {
+		return 0, fmt.Errorf("failed to send the AF-packet request: %v", err)
+	}
 	reply, err := s.RecvMsg()
 	if err != nil {
-		return 0, fmt.Errorf("failed to create AF-packet: %v", err)
+		return 0, fmt.Errorf("failed to receive the AF-packet request: %v", err)
 	}
-	createReply := reply.(*af_packet.AfPacketCreateV2Reply)
+	createReply := reply.(*af_packet.AfPacketCreateV3Reply)
 	if createReply.Retval != 0 {
 		return 0, fmt.Errorf("failed to create AF-packet: error code %v", createReply.Retval)
 	}
@@ -60,9 +65,12 @@ func (s *vppStream) configureAfPacket(hostName, hostIP string) (interface_types.
 		SwIfIndex: createReply.SwIfIndex,
 		Flags:     interface_types.IF_STATUS_API_FLAG_ADMIN_UP,
 	})
+	if err != nil {
+		return 0, fmt.Errorf("failed to send the set the AF-packet link state request: %v", err)
+	}
 	reply, err = s.RecvMsg()
 	if err != nil {
-		return 0, fmt.Errorf("failed to set the AF-packet link state: %v", err)
+		return 0, fmt.Errorf("failed to receive the set the AF-packet link state request: %v", err)
 	}
 	linkStateReply := reply.(*interfaces.SwInterfaceSetFlagsReply)
 	if linkStateReply.Retval != 0 {
@@ -77,9 +85,12 @@ func (s *vppStream) configureAfPacket(hostName, hostIP string) (interface_types.
 		IsAdd:     true,
 		Prefix:    ip_types.NewAddressWithPrefix(*ipNet),
 	})
+	if err != nil {
+		return 0, fmt.Errorf("failed to send the set the AF-packet IP address request %s: %v", hostIP, err)
+	}
 	reply, err = s.RecvMsg()
 	if err != nil {
-		return 0, fmt.Errorf("failed to set the AF-packet IP address %s: %v", hostIP, err)
+		return 0, fmt.Errorf("failed to receive the set the AF-packet IP address request %s: %v", hostIP, err)
 	}
 	setIPReply := reply.(*interfaces.SwInterfaceAddDelAddressReply)
 	if linkStateReply.Retval != 0 {
@@ -89,18 +100,22 @@ func (s *vppStream) configureAfPacket(hostName, hostIP string) (interface_types.
 	return createReply.SwIfIndex, nil
 }
 
-func (s *vppStream) configureWireguard(wgIP, wgSrcIP, privateKey string) (interface_types.InterfaceIndex, error) {
+// ConfigureWireguard creates a new WireGuard interface and configures it's links state, IP address and MTU
+func (s *Stream) ConfigureWireguard(wgIP, wgSrcIP, privateKey string) (interface_types.InterfaceIndex, error) {
 	// create
 	err := s.SendMsg(&wireguard.WireguardInterfaceCreate{
 		Interface: wireguard.WireguardInterface{
 			Port:       51820,
-			PrivateKey: parseKey(privateKey),
+			PrivateKey: ParseKey(privateKey),
 			SrcIP:      ip_types.NewAddress(net.ParseIP(wgSrcIP)),
 		},
 	})
+	if err != nil {
+		return 0, fmt.Errorf("failed to send the configure wireguard request: %v", err)
+	}
 	reply, err := s.RecvMsg()
 	if err != nil {
-		return 0, fmt.Errorf("failed to configure wireguard: %v", err)
+		return 0, fmt.Errorf("failed to receive the configure wireguard request: %v", err)
 	}
 	createReply := reply.(*wireguard.WireguardInterfaceCreateReply)
 	if createReply.Retval != 0 {
@@ -112,9 +127,12 @@ func (s *vppStream) configureWireguard(wgIP, wgSrcIP, privateKey string) (interf
 		SwIfIndex: createReply.SwIfIndex,
 		Flags:     interface_types.IF_STATUS_API_FLAG_ADMIN_UP,
 	})
+	if err != nil {
+		return 0, fmt.Errorf("failed to send the set the wireguard link state request: %v", err)
+	}
 	reply, err = s.RecvMsg()
 	if err != nil {
-		return 0, fmt.Errorf("failed to set the wireguard link state: %v", err)
+		return 0, fmt.Errorf("failed to receive the set the wireguard link state request: %v", err)
 	}
 	linkStateReply := reply.(*interfaces.SwInterfaceSetFlagsReply)
 	if linkStateReply.Retval != 0 {
@@ -132,9 +150,12 @@ func (s *vppStream) configureWireguard(wgIP, wgSrcIP, privateKey string) (interf
 		IsAdd:     true,
 		Prefix:    ip_types.NewAddressWithPrefix(*ipNet),
 	})
+	if err != nil {
+		return 0, fmt.Errorf("failed to send the set the wireguard IP address %s request: %v", wgIP, err)
+	}
 	reply, err = s.RecvMsg()
 	if err != nil {
-		return 0, fmt.Errorf("failed to set the wireguard IP address %s: %v", wgIP, err)
+		return 0, fmt.Errorf("failed to receive the set the wireguard IP address %s request: %v", wgIP, err)
 	}
 	setIPReply := reply.(*interfaces.SwInterfaceAddDelAddressReply)
 	if linkStateReply.Retval != 0 {
@@ -146,9 +167,12 @@ func (s *vppStream) configureWireguard(wgIP, wgSrcIP, privateKey string) (interf
 		SwIfIndex: createReply.SwIfIndex,
 		Mtu:       []uint32{1420},
 	})
+	if err != nil {
+		return 0, fmt.Errorf("failed to send the set the wireguard MTU request: %v", err)
+	}
 	reply, err = s.RecvMsg()
 	if err != nil {
-		return 0, fmt.Errorf("failed to set the wireguard MTU: %v", err)
+		return 0, fmt.Errorf("failed to receive the set the wireguard MTU request: %v", err)
 	}
 	setMtuReply := reply.(*interfaces.SwInterfaceSetMtuReply)
 	if linkStateReply.Retval != 0 {
@@ -158,7 +182,8 @@ func (s *vppStream) configureWireguard(wgIP, wgSrcIP, privateKey string) (interf
 	return createReply.SwIfIndex, nil
 }
 
-func (s *vppStream) configureWireguardPeer(wgIfIdx interface_types.InterfaceIndex, peerIP, endpointIP, psk,
+// ConfigureWireguardPeer attaches peer to a WireGuard interface. This step requires Qrypt PSK key.
+func (s *Stream) ConfigureWireguardPeer(wgIfIdx interface_types.InterfaceIndex, peerIP, endpointIP, psk,
 	publicKey string) error {
 	ip, _, err := net.ParseCIDR(peerIP)
 	if err != nil {
@@ -178,18 +203,21 @@ func (s *vppStream) configureWireguardPeer(wgIfIdx interface_types.InterfaceInde
 	err = s.SendMsg(&wireguard.WireguardPeerAddV2{
 		Peer: wireguard.WireguardPeerV2{
 			SwIfIndex:           wgIfIdx,
-			PresharedKey:        parseKey(psk),
+			PresharedKey:        ParseKey(psk),
 			PresharedKeySet:     true,
-			PublicKey:           parseKey(publicKey),
+			PublicKey:           ParseKey(publicKey),
 			Endpoint:            ip_types.NewAddress(epIP),
 			Port:                51820,
 			AllowedIps:          []ip_types.Prefix{allowedAddress},
 			PersistentKeepalive: 25,
 		},
 	})
+	if err != nil {
+		return fmt.Errorf("failed to send the set the wireguard peer request: %v", err)
+	}
 	reply, err := s.RecvMsg()
 	if err != nil {
-		return fmt.Errorf("failed to set the wireguard peer: %v", err)
+		return fmt.Errorf("failed to receive the set the wireguard peer request: %v", err)
 	}
 	setWgPeerReply := reply.(*wireguard.WireguardPeerAddV2Reply)
 	if setWgPeerReply.Retval != 0 {
@@ -198,7 +226,8 @@ func (s *vppStream) configureWireguardPeer(wgIfIdx interface_types.InterfaceInde
 	return nil
 }
 
-func (s *vppStream) configureWireguardRoute(wgIfIdx interface_types.InterfaceIndex, peerIP string) error {
+// ConfigureWireguardRoute adds the route to the WireGuard peer
+func (s *Stream) ConfigureWireguardRoute(wgIfIdx interface_types.InterfaceIndex, peerIP string) error {
 	ip, _, err := net.ParseCIDR(peerIP)
 	if err != nil {
 		return fmt.Errorf("failed to set the wireguard route %s, failed to parse: %v", peerIP, err)
@@ -229,9 +258,12 @@ func (s *vppStream) configureWireguardRoute(wgIfIdx interface_types.InterfaceInd
 			NPaths: 1,
 		},
 	})
+	if err != nil {
+		return fmt.Errorf("failed to send the set the wireguard route request: %v", err)
+	}
 	reply, err := s.RecvMsg()
 	if err != nil {
-		return fmt.Errorf("failed to set the wireguard route: %v", err)
+		return fmt.Errorf("failed to receive the set the wireguard route request: %v", err)
 	}
 	setWgPeerReply := reply.(*ip2.IPRouteAddDelV2Reply)
 	if setWgPeerReply.Retval != 0 {
@@ -240,8 +272,8 @@ func (s *vppStream) configureWireguardRoute(wgIfIdx interface_types.InterfaceInd
 	return nil
 }
 
-// parse the psk/public/private key to its base64 byte representation
-func parseKey(key string) (parsedKey []byte) {
+// ParseKey the psk/public/private key to its base64 byte representation
+func ParseKey(key string) (parsedKey []byte) {
 	var err error
 	if parsedKey, err = base64.StdEncoding.DecodeString(key); err != nil {
 		fmt.Printf("ERROR: parsing key %s: %v", key, err)

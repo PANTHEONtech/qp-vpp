@@ -6,16 +6,16 @@ install-govpp-defs:
 	@echo "GoVPP definitions installed"
 
 # Build the qp-vpp binary
-build-qp-vpp:
+build-binary:
 	@echo Building $@
 	go build -o bin/qp-vpp ./cmd/qp-vpp
 
 # Build qp-vpp image
-build-qp-vpp-image: build-qp-vpp
+build-demo-image: build-binary
 	@echo Building $@
 	docker build -t vpp:wireguard .
 
 # Run the demo
-run-demo:
+demo:
 	@echo "Starting qp-vpp PoC demo"
 	@sudo ./scripts/demo.sh

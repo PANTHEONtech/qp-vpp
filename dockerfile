@@ -5,6 +5,15 @@ ARG VPP_VERSION=de8c4c80ceeef631f85672fdf3f0ffe7c86de634
 ENV DEBIAN_FRONTEND=noninteractive
 
 COPY /bin/qp-vpp /bin/qp-vpp
+COPY /resources  /etc/qrypt
+COPY /qrypt-sdk/qrypt-security-0.11.23-ubuntu.tgz  /etc/qrypt
+
+WORKDIR /etc/qrypt
+RUN tar -xzf qrypt-security-0.11.23-ubuntu.tgz && \
+    cp -r qrypt-security-0.11.23-ubuntu/include/* /usr/local/include/ && \
+    cp -r qrypt-security-0.11.23-ubuntu/lib/* /usr/local/lib/ && \
+    rm -rf qrypt-security-0.11.23-ubuntu && \
+    rm -rf qrypt-security-0.11.23-ubuntu.tgz
 
 RUN apt-get update && apt-get install -y \
     git \

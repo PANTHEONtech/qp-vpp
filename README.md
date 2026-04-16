@@ -1,50 +1,59 @@
 # Quantum-Proof VPP
 
-This demo uses an entropy stream to derive a pre-shared key (PSK) for each WireGuard peer. In WireGuard, the PSK is an
-optional parameter that adds an extra layer of encryption on top of the standard key exchange. Deriving it from a
-quantum-safe entropy source is intended to improve resistance against future quantum-computing threats.
+This demo uses the Qrypt entropy stream to derive a pre-shared key (PSK), and uses it to add additional layer of
+security for VPP WireGuard peers. VPP WireGuard PSK is an optional parameter that adds encryption on top of the standard
+key exchange. The PSK derived from a quantum-safe entropy source is intended to improve the resistance against future
+quantum-computing threats.
 
-## Current Caveats
+## Demo topology
 
-- The entropy stream is currently shared directly between endpoints. The free-tier Qrypt API does not appear to provide
-  a beacon or session ID that would let independent nodes retrieve the same entropy stream on their own.
+![Demo topology](svg/demo-topology.svg)
 
-## Future Work
+## Key exchange
 
-- The PSK should be rotated periodically.
-- With the current setup, rotating the PSK would require WireGuard to recreate the tunnel and perform a new handshake
-  using the updated key.
+The entropy as a key material must be securely shared between endpoints to generate the same PSK in different endpoints 
+at a different time. For this purpose Qrypt provides BLAST protocol for delivery and synchronization. 
 
-## How to Run the Demo
+Both `qp-vpp` endpoints connect to Qrypt SDK. One endpoint is an initiator (marked in the config file) and generates AES
+key with metadata. A part of the key configuration is the TLL that puts a time limit on how long can the metadata be 
+used to replicate the key.    
 
-1. Run `make build-qp-vpp` to build the qp-vpp binary
-2. Build the qp-vpp docker container with `make build-qp-vpp-image`. The VPP version with wireguard-psk feature enabled
+### Qrypt SDK
+
+[Qrypt-SDK](https://www.qrypt.com/qrypt-sdk/) is included in this repository (the local version is used to build the 
+demo image)
+
+## Demo quickstart
+
+1. Run `make build-binary` to build the qp-vpp binary
+2. Build the qp-vpp docker container with `make build-demo-image`. The VPP version with wireguard-psk feature enabled
    is pre-configured. The image is tagged as `vpp:wireguard`
-3. Start the demo `make run-demo`
+3. Start the demo `make demo`
 
-## What the Demo Does
+### What the Demo Does
 
-1. Starts two VPP endpoints: vpp1 and vpp2.
-2. vpp2 starts a server and waits for the entropy stream.
-3. vpp1 fetches the entropy stream from Qrypt and forwards it to vpp2.
-4. Both endpoints configure a WireGuard interface and peer using a PSK derived from the entropy stream.
+1. Starts two QP-VPP endpoints: `qp-vpp-1` (initiator) and `qp-vpp-2` (synchronizer).
+2. `qp-vpp-2` starts a local server on port :7007 and waits for the initiator to share the metadata.
+3. `qp-vpp-1` uses Qrypt-SDK to generate AES key and shared the metadata with `qp-vpp-2` 
+4. Both endpoints configure VPP WireGuard interface and peer using an AES/PSK.
 5. The demo verifies connectivity by having both VPP instances ping each other.
 
-All interface names, IP addresses, and public/private keys are hardcoded for the purpose of the demo.
+All interface names, IP addresses, and public/private keys are pre-defined in the endpoint configuration files in 
+[resources](resources).
 
-## Inspect the Running Demo
+### Inspect the Running Demo
 
 Open a shell inside the containers:
 
 ```
-docker exec vpp1 bash
-docker exec vpp2 bash
+docker exec qp-vpp-1 bash
+docker exec qp-vpp-2 bash
 ```
 
 Or inspect the VPP configuration directly:
 
 ```
-docker exec vpp1 vppctl sh int
-docker exec vpp1 vppctl sh wireguard peer
+docker exec qp-vpp-1 vppctl sh int
+docker exec qp-vpp-2 vppctl sh wireguard peer
 ```
 
