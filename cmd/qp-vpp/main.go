@@ -2,212 +2,201 @@ package main
 
 import (
 	"bytes"
-	"crypto/hkdf"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
+	"quantum-wireguard/internal/qpvpp"
+	"quantum-wireguard/internal/qrypt"
+	"quantum-wireguard/internal/vpp"
 
 	"go.fd.io/govpp/adapter"
+	"gopkg.in/yaml.v3"
 )
 
+// the file path with the Qrypt token
 var (
-	vppIndex = flag.Int("vpp-index", 0, "VPP index")
-	token    = flag.String("token", "", "Qrypt token")
+	configFilePath = flag.String("config-file-path", "", "Qrypt token file path")
+	tokenFilePath  = flag.String("token-file-path", "", "Qrypt token file path")
 )
+
+// porto all synchronizer instances listen to
+const syncPort = 7007
 
 // QP keeps the data to configure quantum-proof wireguard VPP
 type QP struct {
-	s *vppStream
+	c *qpvpp.Config
+	s *vpp.Stream
 
-	hostIfName string
-	hostIfIP   string
+	qryptClient *qrypt.Security
 
-	wireguardIfIP   string
-	wireguardSrcIP  string
-	wireguardPeerIP string
-	endpointIP      string
-
-	pskKey     string
-	publicKey  string
-	privateKey string
+	disconnectFunc func()
 }
 
 func main() {
 	flag.Parse()
 
-	// connect to the VPP
-	s, err := newVppStream(adapter.DefaultBinapiSocket)
-	if err != nil {
-		fmt.Println(err)
-		os.Exit(1)
-	}
-	defer func() {
-		if err = s.Close(); err != nil {
-			fmt.Println(err)
-			os.Exit(1)
-		}
-	}()
+	qp := newQP()
+	defer qp.disconnectFunc()
 
-	var qp *QP
-	fmt.Printf("VPP index %d\n", *vppIndex)
-	switch *vppIndex {
-	case 1:
-		var entropy []byte
-		// VPP-1 reads the entropy stream using Qrypt API and shares it with the VPP-2.
-		// TODO: figure out how to get the same entropy stream on both sides only using Qrypt API (beacons, session IDs?)
-		qp = newQP1(s)
-		fmt.Print("VPP-1: Reading quantum entropy\n")
-		entropy, err = getEntropy()
-		if err != nil {
-			fmt.Println("VPP-1: failed to get entropy stream: ", err)
+	fmt.Printf("%s initialized\n", qp.c.QPName)
+	var err error
+	var key qrypt.SymmetricKey
+	var metadata qrypt.Metadata
+	if qp.c.Initiator {
+		fmt.Printf("%s is the initiator\n", qp.c.QPName)
+		if key, metadata, err = qp.qryptClient.GenerateAES(60); err != nil { // metadata ttl
+			logError(qp.c.QPName, err)
 		}
-		var resp *http.Response
-		fmt.Print("VPP-1: Sharing quantum entropy with VPP-2\n")
-		resp, err = http.Post("http://172.30.0.3:7007", "application/json", bytes.NewBuffer(entropy))
-		if err != nil {
-			fmt.Println("VPP-1: failed to send entropy stream to VPP-2: ", err)
-			os.Exit(1)
+		fmt.Printf("%s: synchronize metadata ... \n", qp.c.QPName)
+		if err = synchronizeMetadata(metadata, qp.c.SynchronizerIPs); err != nil {
+			logError(qp.c.QPName, err)
 		}
-		var es EntropyStream
-		if err = json.Unmarshal(entropy, &es); err != nil {
-			fmt.Println("VPP-1: failed to unmarshall VPP-2 reply: ", err)
-			os.Exit(1)
-		}
-		if qp.pskKey, err = es.derivePSK(); err != nil {
-			fmt.Println("VPP-1: failed to derive psk key: ", err)
-			os.Exit(1)
-		}
-		defer func() {
-			if err = resp.Body.Close(); err != nil {
-				fmt.Println("VPP-1: failed to close the response body: ", err)
-				os.Exit(1)
+	} else {
+		fmt.Printf("%s is key synchronizer (BLAST key replication), waiting for metadata ...\n", qp.c.QPName)
+		metadataRecvChan := make(chan qrypt.Metadata)
+		errChan := make(chan error)
+		go openMetadataListener(metadataRecvChan, errChan)
+		select {
+		case metadata = <-metadataRecvChan:
+			if key, err = qp.qryptClient.GenerateAESFromMeta(metadata); err != nil {
+				logError(qp.c.QPName, err)
 			}
-		}()
-	case 2:
-		// VPP-2 constructs the PSK key using the entropy stream retrieved from VPP-1
-		qp = newQP2(s)
-		keyChan := make(chan string)
-		fmt.Print("VPP-2: Receiving quantum entropy from VPP-1\n")
-		go func() {
-			if err = http.ListenAndServe(":7007", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var resp EntropyStream
-				body, _ := io.ReadAll(r.Body)
-				if err = json.Unmarshal(body, &resp); err != nil {
-					fmt.Print("VPP-2: failed to parse JSON: %w", err)
-					os.Exit(1)
-				}
-				if _, err = w.Write([]byte("OK")); err != nil {
-					fmt.Println("VPP-2: failed to write response: ", err)
-					os.Exit(1)
-				}
-				var pskKey string
-				if pskKey, err = resp.derivePSK(); err != nil {
-					fmt.Println("VPP-2: failed to derive psk key: ", err)
-					os.Exit(1)
-				}
-				keyChan <- pskKey
-			})); err != nil {
-				fmt.Println("VPP-2: failed to receive entropy stream from VPP-1 ")
-				os.Exit(1)
-			}
-		}()
-		qp.pskKey = <-keyChan
-	default:
-		fmt.Println("invalid VPP QP index, use 1 & 2")
-		os.Exit(1)
+			break
+		case err = <-errChan:
+			logError(qp.c.QPName, err)
+		}
+		if key == "" {
+			logError(qp.c.QPName, fmt.Errorf("the AES/PSK key is empty"))
+		}
 	}
 
-	// Leak the key for demo purposes
-	fmt.Printf("VPP-%d: Generated PSK key %s\n", *vppIndex, qp.pskKey)
+	// Leak the key for display purposes
+	fmt.Printf("%s AES/PSK key (initiator: %t): %s\n", qp.c.QPName, qp.c.Initiator, key)
 
 	// Configure VPP + wireguard peer with PSK
-	fmt.Printf("VPP-%d: Configuring AF-packet ...\n", *vppIndex)
-	_, err = qp.s.configureAfPacket(qp.hostIfName, qp.hostIfIP)
+	fmt.Printf("%s configures VPP\n", qp.c.QPName)
+	_, err = qp.s.ConfigureAfPacket(qp.c.HostIfName, qp.c.HostIfIp)
 	if err != nil {
 		fmt.Println(err)
 		os.Exit(1)
 	}
-	fmt.Printf("VPP-%d: Configuring wireguard ...\n", *vppIndex)
-	wgIfIdx, err := qp.s.configureWireguard(qp.wireguardIfIP, qp.wireguardSrcIP, qp.privateKey)
+	wgIfIdx, err := qp.s.ConfigureWireguard(qp.c.WgIfIP, qp.c.WgSrcIP, qp.c.PrivateKey)
 	if err != nil {
 		fmt.Println(err)
 		os.Exit(1)
 	}
-	fmt.Printf("VPP-%d: Configuring peer ...\n", *vppIndex)
-	err = qp.s.configureWireguardPeer(wgIfIdx, qp.wireguardPeerIP, qp.endpointIP, qp.pskKey, qp.publicKey)
+	err = qp.s.ConfigureWireguardPeer(wgIfIdx, qp.c.WgPeerIP, qp.c.EndpointIP, string(key), qp.c.PublicKey)
 	if err != nil {
 		fmt.Println(err)
 		os.Exit(1)
 	}
-	err = qp.s.configureWireguardRoute(wgIfIdx, qp.wireguardPeerIP)
+	err = qp.s.ConfigureWireguardRoute(wgIfIdx, qp.c.WgPeerIP)
 	if err != nil {
 		fmt.Println(err)
 		os.Exit(1)
 	}
-	fmt.Printf("VPP-%d: Done\n", *vppIndex)
+	fmt.Printf("%s is done\n", qp.c.QPName)
 }
 
-// QP VPP 1
-func newQP1(s *vppStream) *QP {
+// read the file with the token verify and return it
+// empty token is valid value, in that case the QP opens Qrypt metadata listener
+func parseFlags() (*qpvpp.Config, string, error) {
+	byteConfig, err := os.ReadFile(*configFilePath)
+	if err != nil {
+		return nil, "", err
+	}
+
+	var config qpvpp.Config
+	if err = yaml.Unmarshal(byteConfig, &config); err != nil {
+		return nil, "", err
+	}
+	byteToken, err := os.ReadFile(*tokenFilePath)
+	if err != nil {
+		return nil, "", err
+	}
+
+	return &config, string(byteToken), nil
+}
+
+// init the QP instance
+func newQP() *QP {
+	config, token, err := parseFlags()
+	if err != nil {
+		logError("Init", err)
+	}
+	if config == nil {
+		logError("Init", fmt.Errorf("config is empty"))
+	}
+	if token == "" {
+		logError("Init", fmt.Errorf("token is empty"))
+	}
+	qryptClient, err := qrypt.NewSecurity(token)
+	if err != nil {
+		logError("Init", err)
+	}
+	stream, disconnectFunc := connectVPP(adapter.DefaultBinapiSocket)
+
 	return &QP{
-		s:               s,
-		hostIfName:      "veth1",
-		hostIfIP:        "172.30.0.10/24",
-		wireguardIfIP:   "192.168.100.1/30",
-		wireguardSrcIP:  "172.30.0.10",
-		wireguardPeerIP: "192.168.100.2/30",
-		endpointIP:      "172.30.0.11/24",
-		publicKey:       "jz9yvXDhLgmGEMiu40MQlg6CDfM/o9KttquF+lEWkX0=",
-		privateKey:      "QHEuFodNm4SGZPm6iKeJssMuf3Bnw+qVoz4QbPkorlo=",
+		c:              config,
+		qryptClient:    qryptClient,
+		s:              stream,
+		disconnectFunc: disconnectFunc,
 	}
 }
 
-// QP VPP 2
-func newQP2(s *vppStream) *QP {
-	return &QP{
-		s:               s,
-		hostIfName:      "veth2",
-		hostIfIP:        "172.30.0.11/24",
-		wireguardIfIP:   "192.168.100.2/30",
-		wireguardSrcIP:  "172.30.0.11",
-		wireguardPeerIP: "192.168.100.1/30",
-		endpointIP:      "172.30.0.10/24",
-		publicKey:       "QdcpNj1BykqkCAQmW7glF7TF72WCjxJr996ks/ok2GQ=",
-		privateKey:      "SPvhY9/8jJL4pvTW0t0disfF7T+mYcxZx8VGICir30M=",
+// connectVPP to VPP and return the function close the connection stream afterward
+func connectVPP(socket string) (*vpp.Stream, func()) {
+	// connect to the VPP
+	s, err := vpp.NewStream(socket)
+	if err != nil {
+		logError("VPP Init", err)
+	}
+	return s, func() {
+		if err = s.Close(); err != nil {
+			logError("VPP Init", err)
+		}
 	}
 }
 
-// EntropyStream is the Qrypt entropy response format
-type EntropyStream struct {
-	Random []string `json:"random"`
-	Size   int      `json:"size"`
+// shares metadata with all remote synchronizer IPs
+func synchronizeMetadata(metadata qrypt.Metadata, synchronizerIPs []string) error {
+	var err error
+	for _, synchronizerIP := range synchronizerIPs {
+		url := fmt.Sprintf("http://%s:%d", synchronizerIP, syncPort)
+		fmt.Printf(" > sent to %s\n", url)
+		var response *http.Response
+
+		response, err = http.Post(url, "application/octet-stream", bytes.NewReader(metadata))
+		if err != nil {
+			return fmt.Errorf("failed to send metadata to %s: %v", synchronizerIP, err)
+		}
+		if err = response.Body.Close(); err != nil {
+			return fmt.Errorf("failed to close %s response body: %v", synchronizerIP, err)
+		}
+	}
+	return nil
 }
 
-func getEntropy() ([]byte, error) {
-	url := "https://api-eus.qrypt.com/api/v1/quantum-entropy"
-	cmd := exec.Command("curl", "-s", "-f", "-H", "Authorization: Bearer "+*token, url)
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("failed to retrieve Qrypt entropy: %v", err)
+// listen for metadata from some other QP instance
+func openMetadataListener(metadataRecvChan chan<- qrypt.Metadata, errChan chan<- error) {
+	if err := http.ListenAndServe(fmt.Sprintf(":%d", syncPort),
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			metadata, err := io.ReadAll(r.Body)
+			if err != nil {
+				errChan <- fmt.Errorf("failed to read metadata body: %v", err)
+			}
+			if _, err = w.Write([]byte("OK")); err != nil {
+				errChan <- fmt.Errorf("failed to write metadata response: %v", err)
+			}
+			metadataRecvChan <- metadata
+		})); err != nil {
+		errChan <- fmt.Errorf("failed to receive entropy stream")
 	}
-	return stdout.Bytes(), nil
 }
 
-func (es *EntropyStream) derivePSK() (key string, err error) {
-	hkdfKey, errKey := hkdf.Key(sha256.New, parseKey(es.Random[0]), []byte("wireguard-qp-salt"), "", 32)
-	if errKey != nil {
-		return "", fmt.Errorf("failed to generate HKDF: %v", errKey)
-	}
-	return base64.StdEncoding.EncodeToString(hkdfKey), nil
-
+func logError(name string, err error) {
+	fmt.Println(name + ": " + err.Error())
+	os.Exit(1)
 }

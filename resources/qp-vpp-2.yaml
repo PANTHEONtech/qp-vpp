@@ -1,0 +1,9 @@
+qp-name: qp-vpp-2
+host-if-name: veth2
+host-if-ip: 172.30.0.11/24
+wg-if-ip: 192.168.100.2/30
+wg-src-ip: 172.30.0.11
+wg-peer-ip: 192.168.100.1/30
+endpoint-ip: 172.30.0.10/24
+public-key: QdcpNj1BykqkCAQmW7glF7TF72WCjxJr996ks/ok2GQ=
+private-key: SPvhY9/8jJL4pvTW0t0disfF7T+mYcxZx8VGICir30M=

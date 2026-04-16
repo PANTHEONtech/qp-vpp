@@ -1,0 +1,12 @@
+qp-name: qp-vpp-1
+initiator: true
+synchronizer-ips:
+  - 172.30.0.3
+host-if-name: veth1
+host-if-ip: 172.30.0.10/24
+wg-if-ip: 192.168.100.1/30
+wg-src-ip: 172.30.0.10
+wg-peer-ip: 192.168.100.2/30
+endpoint-ip: 172.30.0.11/24
+public-key: jz9yvXDhLgmGEMiu40MQlg6CDfM/o9KttquF+lEWkX0=
+private-key: QHEuFodNm4SGZPm6iKeJssMuf3Bnw+qVoz4QbPkorlo=

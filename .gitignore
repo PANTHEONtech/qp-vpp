@@ -1,3 +1,4 @@
 .idea
 binapi-generator
-qp-vpp
+/bin/*
+/qrypt-sdk/*
