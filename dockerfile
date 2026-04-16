@@ -9,6 +9,8 @@ COPY /resources  /etc/qrypt
 COPY /qrypt-sdk/token  /etc/qrypt
 COPY /qrypt-sdk/qrypt-security-0.11.23-ubuntu.tgz  /etc/qrypt
 
+RUN echo "eefe28bd9d6e333ff903151baf0817d9d03c31cdcca98090ad9fb3d85336793d  /etc/qrypt/qrypt-security-0.11.23-ubuntu.tgz" | sha256sum -c -
+
 WORKDIR /etc/qrypt
 RUN tar -xzf qrypt-security-0.11.23-ubuntu.tgz && \
     cp -r qrypt-security-0.11.23-ubuntu/include/* /usr/local/include/ && \
