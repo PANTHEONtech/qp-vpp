@@ -12,6 +12,9 @@ type Config struct {
 	// A list of IPs (peers) Qrypt metadata are shared with
 	SynchronizerIPs []string `yaml:"synchronizer-ips"`
 
+	// Time when the key will be periodically refreshed (if set to >0)
+	KeyRotationTTL int `yaml:"key-rotation-ttl"`
+
 	// The name and IP of the af-packet interface that connects VPP with the host
 	HostIfName string `yaml:"host-if-name"`
 	HostIfIp   string `yaml:"host-if-ip"`

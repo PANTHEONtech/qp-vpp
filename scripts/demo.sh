@@ -5,27 +5,7 @@ if [ "$EUID" -ne 0 ]; then
   exit 1
 fi
 
-remove_container() {
-    local name=$1
-    if docker container inspect "$name" >/dev/null 2>&1; then
-        docker rm -f "$name"
-    fi
-}
-
-remove_network() {
-    local name=$1
-    if docker network inspect "$name" >/dev/null 2>&1; then
-        docker network rm "$name"
-    fi
-}
-
-echo "First, delete any previous setup"
-remove_container qp-vpp-1
-remove_container qp-vpp-2
-remove_network wireguard-net
-sudo ip link delete veth1 type veth peer name veth2 >/dev/null 2>&1
-
-sleep 2
+# If you run the script by hand, make sure all containers from previous runs are gone
 
 echo "Deploy qp-vpp endpoints"
 docker network create wireguard-net --subnet 172.30.0.0/24 >/dev/null
@@ -50,5 +30,7 @@ docker exec qp-vpp-2 /bin/qp-vpp -config-file-path=/etc/qrypt/qp-vpp-2.yaml -tok
 sleep 10
 
 echo "Testing connection secured by Qrypt"
-docker exec qp-vpp-1 vppctl ping 192.168.100.2 repeat 10
-docker exec qp-vpp-2 vppctl ping 192.168.100.1 repeat 10
+docker exec qp-vpp-1 vppctl ping 192.168.100.2 repeat 100 &
+docker exec qp-vpp-2 vppctl ping 192.168.100.1 repeat 100 &
+
+wait

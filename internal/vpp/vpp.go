@@ -184,10 +184,10 @@ func (s *Stream) ConfigureWireguard(wgIP, wgSrcIP, privateKey string) (interface
 
 // ConfigureWireguardPeer attaches peer to a WireGuard interface. This step requires Qrypt PSK key.
 func (s *Stream) ConfigureWireguardPeer(wgIfIdx interface_types.InterfaceIndex, peerIP, endpointIP, psk,
-	publicKey string) error {
+	publicKey string) (peerIdx uint32, err error) {
 	ip, _, err := net.ParseCIDR(peerIP)
 	if err != nil {
-		return fmt.Errorf("failed to set the wireguard peer %s, failed to parse: %v", peerIP, err)
+		return peerIdx, fmt.Errorf("failed to set the wireguard peer %s, failed to parse: %v", peerIP, err)
 	}
 	allowedAddress := ip_types.Prefix{
 		Address: ip_types.Address{
@@ -198,7 +198,7 @@ func (s *Stream) ConfigureWireguardPeer(wgIfIdx interface_types.InterfaceIndex, 
 	}
 	epIP, _, err := net.ParseCIDR(endpointIP)
 	if err != nil {
-		return fmt.Errorf("failed to set the wireguard peer %s, failed to parse: %v", endpointIP, err)
+		return peerIdx, fmt.Errorf("failed to set the wireguard peer %s, failed to parse: %v", endpointIP, err)
 	}
 	err = s.SendMsg(&wireguard.WireguardPeerAddV2{
 		Peer: wireguard.WireguardPeerV2{
@@ -213,15 +213,34 @@ func (s *Stream) ConfigureWireguardPeer(wgIfIdx interface_types.InterfaceIndex, 
 		},
 	})
 	if err != nil {
-		return fmt.Errorf("failed to send the set the wireguard peer request: %v", err)
+		return peerIdx, fmt.Errorf("failed to send the set the wireguard peer request: %v", err)
 	}
 	reply, err := s.RecvMsg()
 	if err != nil {
-		return fmt.Errorf("failed to receive the set the wireguard peer request: %v", err)
+		return peerIdx, fmt.Errorf("failed to receive the set the wireguard peer request: %v", err)
 	}
 	setWgPeerReply := reply.(*wireguard.WireguardPeerAddV2Reply)
 	if setWgPeerReply.Retval != 0 {
-		return fmt.Errorf("failed to set the wireguard peer: error code %v", setWgPeerReply.Retval)
+		return peerIdx, fmt.Errorf("failed to set the wireguard peer: error code %v", setWgPeerReply.Retval)
+	}
+	return setWgPeerReply.PeerIndex, nil
+}
+
+// RemoveWireguardPeer removes peer from a WireGuard interface.
+func (s *Stream) RemoveWireguardPeer(peerIndex uint32) error {
+	err := s.SendMsg(&wireguard.WireguardPeerRemove{
+		PeerIndex: peerIndex,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to send the remove the wireguard peer request: %v", err)
+	}
+	reply, err := s.RecvMsg()
+	if err != nil {
+		return fmt.Errorf("failed to receive the remove the wireguard peer request: %v", err)
+	}
+	setWgPeerReply := reply.(*wireguard.WireguardPeerRemoveReply)
+	if setWgPeerReply.Retval != 0 {
+		return fmt.Errorf("failed to remove the wireguard peer: error code %v", setWgPeerReply.Retval)
 	}
 	return nil
 }

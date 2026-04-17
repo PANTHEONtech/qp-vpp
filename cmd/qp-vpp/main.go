@@ -7,9 +7,11 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"quantum-wireguard/go-api/interface_types"
 	"quantum-wireguard/internal/qpvpp"
 	"quantum-wireguard/internal/qrypt"
 	"quantum-wireguard/internal/vpp"
+	"time"
 
 	"go.fd.io/govpp/adapter"
 	"gopkg.in/yaml.v3"
@@ -30,6 +32,7 @@ type QP struct {
 	s *vpp.Stream
 
 	qryptClient *qrypt.Security
+	peerIndex   uint32
 
 	disconnectFunc func()
 }
@@ -42,62 +45,57 @@ func main() {
 
 	fmt.Printf("%s initialized\n", qp.c.QPName)
 	var err error
+
+	// Configure VPP
+	var wgIfIdx interface_types.InterfaceIndex
+	if wgIfIdx, err = qp.configureWireGuardConnection(); err != nil {
+		logError(qp.c.QPName, err)
+	}
+
 	var key qrypt.SymmetricKey
 	var metadata qrypt.Metadata
 	if qp.c.Initiator {
 		fmt.Printf("%s is the initiator\n", qp.c.QPName)
-		if key, metadata, err = qp.qryptClient.GenerateAES(60); err != nil { // metadata ttl
-			logError(qp.c.QPName, err)
-		}
-		fmt.Printf("%s: synchronize metadata ... \n", qp.c.QPName)
-		if err = synchronizeMetadata(metadata, qp.c.SynchronizerIPs); err != nil {
-			logError(qp.c.QPName, err)
+		for {
+			fmt.Printf("%s: generating new AES key\n", qp.c.QPName)
+			if key, metadata, err = qp.qryptClient.GenerateAES(60); err != nil { // metadata ttl
+				logError(qp.c.QPName, err)
+			}
+			fmt.Printf("%s: synchronize metadata ... \n", qp.c.QPName)
+			if err = synchronizeMetadata(metadata, qp.c.SynchronizerIPs); err != nil {
+				logError(qp.c.QPName, err)
+			}
+
+			if err = qp.reconfigureWireGuardPeer(wgIfIdx, string(key)); err != nil {
+				logError(qp.c.QPName, err)
+			}
+
+			time.Sleep(time.Duration(qp.c.KeyRotationTTL) * time.Second)
 		}
 	} else {
 		fmt.Printf("%s is key synchronizer (BLAST key replication), waiting for metadata ...\n", qp.c.QPName)
 		metadataRecvChan := make(chan qrypt.Metadata)
 		errChan := make(chan error)
 		go openMetadataListener(metadataRecvChan, errChan)
-		select {
-		case metadata = <-metadataRecvChan:
-			if key, err = qp.qryptClient.GenerateAESFromMeta(metadata); err != nil {
+		for {
+			select {
+			case metadata = <-metadataRecvChan:
+				fmt.Printf("%s: metadata received, synchronizing the key \n", qp.c.QPName)
+				if key, err = qp.qryptClient.GenerateAESFromMeta(metadata); err != nil {
+					logError(qp.c.QPName, err)
+				}
+				fmt.Printf("The new key is %v \n", key)
+				if err = qp.reconfigureWireGuardPeer(wgIfIdx, string(key)); err != nil {
+					logError(qp.c.QPName, err)
+				}
+			case err = <-errChan:
 				logError(qp.c.QPName, err)
 			}
-			break
-		case err = <-errChan:
-			logError(qp.c.QPName, err)
-		}
-		if key == "" {
-			logError(qp.c.QPName, fmt.Errorf("the AES/PSK key is empty"))
+			if key == "" {
+				logError(qp.c.QPName, fmt.Errorf("the AES/PSK key is empty\n"))
+			}
 		}
 	}
-
-	// Leak the key for display purposes
-	fmt.Printf("%s AES/PSK key (initiator: %t): %s\n", qp.c.QPName, qp.c.Initiator, key)
-
-	// Configure VPP + wireguard peer with PSK
-	fmt.Printf("%s configures VPP\n", qp.c.QPName)
-	_, err = qp.s.ConfigureAfPacket(qp.c.HostIfName, qp.c.HostIfIp)
-	if err != nil {
-		fmt.Println(err)
-		os.Exit(1)
-	}
-	wgIfIdx, err := qp.s.ConfigureWireguard(qp.c.WgIfIP, qp.c.WgSrcIP, qp.c.PrivateKey)
-	if err != nil {
-		fmt.Println(err)
-		os.Exit(1)
-	}
-	err = qp.s.ConfigureWireguardPeer(wgIfIdx, qp.c.WgPeerIP, qp.c.EndpointIP, string(key), qp.c.PublicKey)
-	if err != nil {
-		fmt.Println(err)
-		os.Exit(1)
-	}
-	err = qp.s.ConfigureWireguardRoute(wgIfIdx, qp.c.WgPeerIP)
-	if err != nil {
-		fmt.Println(err)
-		os.Exit(1)
-	}
-	fmt.Printf("%s is done\n", qp.c.QPName)
 }
 
 // read the file with the token verify and return it
@@ -142,6 +140,7 @@ func newQP() *QP {
 		c:              config,
 		qryptClient:    qryptClient,
 		s:              stream,
+		peerIndex:      0xFFFFFFFF,
 		disconnectFunc: disconnectFunc,
 	}
 }
@@ -158,6 +157,39 @@ func connectVPP(socket string) (*vpp.Stream, func()) {
 			logError("VPP Init", err)
 		}
 	}
+}
+
+// configure VPP WireGuard connection (without peers)
+func (qp *QP) configureWireGuardConnection() (wgIfIdx interface_types.InterfaceIndex, err error) {
+	// Configure VPP + wireguard peer with PSK
+	fmt.Printf("%s configures VPP\n", qp.c.QPName)
+	_, err = qp.s.ConfigureAfPacket(qp.c.HostIfName, qp.c.HostIfIp)
+	if err != nil {
+		return wgIfIdx, err
+	}
+	wgIfIdx, err = qp.s.ConfigureWireguard(qp.c.WgIfIP, qp.c.WgSrcIP, qp.c.PrivateKey)
+	if err != nil {
+		return wgIfIdx, err
+	}
+	err = qp.s.ConfigureWireguardRoute(wgIfIdx, qp.c.WgPeerIP)
+	if err != nil {
+		return wgIfIdx, err
+	}
+	return wgIfIdx, nil
+}
+
+// removes existing WireGuard peer and creates a new one
+func (qp *QP) reconfigureWireGuardPeer(wgIfIdx interface_types.InterfaceIndex, key string) (err error) {
+	if qp.peerIndex != 0xFFFFFFFF {
+		if err = qp.s.RemoveWireguardPeer(qp.peerIndex); err != nil {
+			return err
+		}
+	}
+	qp.peerIndex, err = qp.s.ConfigureWireguardPeer(wgIfIdx, qp.c.WgPeerIP, qp.c.EndpointIP, key, qp.c.PublicKey)
+	if err != nil {
+		return err
+	}
+	return nil
 }
 
 // shares metadata with all remote synchronizer IPs

@@ -1,5 +1,6 @@
 qp-name: qp-vpp-1
 initiator: true
+key-rotation-ttl: 10
 synchronizer-ips:
   - 172.30.0.3
 host-if-name: veth1

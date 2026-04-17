@@ -9,19 +9,30 @@ quantum-computing threats.
 
 ![Demo topology](svg/demo-topology.svg)
 
+### Endpoint configuration
+
+The [config file reference](https://github.com/PANTHEONtech/qp-vpp/blob/main/internal/qpvpp/config.go).
+
 ## Key exchange
 
-The entropy as a key material must be securely shared between endpoints to generate the same PSK in different endpoints 
-at a different time. For this purpose Qrypt provides BLAST protocol for delivery and synchronization. 
+The entropy as a key material must be securely shared between endpoints to generate the same PSK in different endpoints
+at a different time. For this purpose Qrypt provides BLAST protocol for delivery and synchronization.
 
 Both `qp-vpp` endpoints connect to Qrypt SDK. One endpoint is an initiator (marked in the config file) and generates AES
-key with metadata. A part of the key configuration is the TLL that puts a time limit on how long can the metadata be 
-used to replicate the key.    
+key with metadata. A part of the key configuration is the TLL that puts a time limit on how long can the metadata be
+used to replicate the key.
+
+## Key rotation
+
+The new key is generated every 10 seconds (the default `key-rotation-ttl` value in `qp-vpp-1.yaml`). The initiator
+(qp-vpp-1) requests a new AES key and shares the metadata, both endpoints then reconfigure WireGuard endpoint peer to
+keep the connection up.
 
 ## Demo prerequisites
 
 1. Login to [Qrypt developer portal](https://portal.qrypt.com)
-2. Download the Qrypt-SDK (under Products) and save to `/qrypt-sdk/qrypt-security-0.11.23-ubuntu.tgz` (do not extract it)
+2. Download the Qrypt-SDK (under Products) and save to `/qrypt-sdk/qrypt-security-0.11.23-ubuntu.tgz` (do not extract
+   it)
 3. Generate a new token and put it to file `/qrypt-sdk/token`
 
 Make sure both files exist in `/qrypt-sdk` before building the image.
@@ -37,11 +48,11 @@ Make sure both files exist in `/qrypt-sdk` before building the image.
 
 1. Starts two QP-VPP endpoints: `qp-vpp-1` (initiator) and `qp-vpp-2` (synchronizer).
 2. `qp-vpp-2` starts a local server on port :7007 and waits for the initiator to share the metadata.
-3. `qp-vpp-1` uses Qrypt-SDK to generate AES key and shared the metadata with `qp-vpp-2` 
+3. `qp-vpp-1` uses Qrypt-SDK to generate AES key and shared the metadata with `qp-vpp-2`
 4. Both endpoints configure VPP WireGuard interface and peer using an AES/PSK.
 5. The demo verifies connectivity by having both VPP instances ping each other.
 
-All interface names, IP addresses, and public/private keys are pre-defined in the endpoint configuration files in 
+All interface names, IP addresses, and public/private keys are pre-defined in the endpoint configuration files in
 [resources](resources).
 
 ### Inspect the Running Demo

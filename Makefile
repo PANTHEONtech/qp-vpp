@@ -16,6 +16,11 @@ build-demo-image: build-binary
 	docker build -t vpp:wireguard .
 
 # Run the demo
-demo:
+demo: cleanup
 	@echo "Starting qp-vpp PoC demo"
 	@sudo ./scripts/demo.sh
+
+# Clean the demo
+cleanup:
+	@echo "Cleaning up qp-vpp PoC demo"
+	@sudo ./scripts/demo-cleanup.sh
