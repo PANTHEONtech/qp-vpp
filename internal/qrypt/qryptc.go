@@ -14,6 +14,16 @@ import (
 
 // This file contains all interactions with the CGO
 
+// Qrypt-SDK
+type qryptAPI interface {
+
+	// generates new AES key with respective metadata
+	generateAES(ttl uint32) (key []byte, metadata []byte, retVal int)
+
+	// re-generates AES key from metadata
+	generateAESFromMeta(metadata []byte) (key []byte, retVal int)
+}
+
 type securityC struct {
 	ptr C.qrypt_security_t
 }

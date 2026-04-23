@@ -24,3 +24,8 @@ demo: cleanup
 cleanup:
 	@echo "Cleaning up qp-vpp PoC demo"
 	@sudo ./scripts/demo-cleanup.sh
+
+# Run qp-vpp unit tests
+test:
+	@echo "Starting qp-vpp unit tests"
+	@go test -v ./internal/*

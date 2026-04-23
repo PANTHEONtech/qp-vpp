@@ -17,7 +17,7 @@ const (
 
 // Security is the Qrypt security top-level handler
 type Security struct {
-	ptr *securityC
+	qryptAPI
 }
 
 // SymmetricKey is the AES key + metadata
@@ -31,7 +31,7 @@ func NewSecurity(token string) (security *Security, err error) {
 	security = new(Security)
 
 	var code int
-	if security.ptr, code = newSecurity(token); code != 0 {
+	if security.qryptAPI, code = newSecurity(token); code != 0 {
 		return nil, fmt.Errorf("failed to create qrypt security `qrypt_security_create`: %v", getCodeError(code))
 	}
 	return security, nil
@@ -41,7 +41,7 @@ func NewSecurity(token string) (security *Security, err error) {
 func (s *Security) GenerateAES(ttl uint32) (key SymmetricKey, metadata Metadata, err error) {
 	var code int
 	var byteKey []byte
-	byteKey, metadata, code = s.ptr.generateAES(ttl)
+	byteKey, metadata, code = s.generateAES(ttl)
 	if code != 0 {
 		return "", nil, fmt.Errorf("failed to generate AES `qrypt_security_gen_init_aes`: %v", getCodeError(code))
 	}
@@ -52,7 +52,7 @@ func (s *Security) GenerateAES(ttl uint32) (key SymmetricKey, metadata Metadata,
 func (s *Security) GenerateAESFromMeta(metadata Metadata) (key SymmetricKey, err error) {
 	var code int
 	var byteKey []byte
-	byteKey, code = s.ptr.generateAESFromMeta(metadata)
+	byteKey, code = s.generateAESFromMeta(metadata)
 	if code != 0 {
 		return "", fmt.Errorf("failed to generate AES `qrypt_security_gen_sync`: %v", getCodeError(code))
 	}
