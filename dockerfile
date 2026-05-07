@@ -6,17 +6,15 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 COPY /bin/qp-vpp /bin/qp-vpp
 COPY /resources  /etc/qrypt
-COPY /qrypt-sdk/token  /etc/qrypt
-COPY /qrypt-sdk/qrypt-security-0.11.23-ubuntu.tgz  /etc/qrypt
+COPY /qrypt-sdk/token  /etc/qrypt/token
+COPY /qrypt-sdk/QryptSecurity-c-linux-x86_64.tar.gz  /tmp/qrypt-sdk.tar.gz
 
-RUN echo "eefe28bd9d6e333ff903151baf0817d9d03c31cdcca98090ad9fb3d85336793d  /etc/qrypt/qrypt-security-0.11.23-ubuntu.tgz" | sha256sum -c -
-
-WORKDIR /etc/qrypt
-RUN tar -xzf qrypt-security-0.11.23-ubuntu.tgz && \
-    cp -r qrypt-security-0.11.23-ubuntu/include/* /usr/local/include/ && \
-    cp -r qrypt-security-0.11.23-ubuntu/lib/* /usr/local/lib/ && \
-    rm -rf qrypt-security-0.11.23-ubuntu && \
-    rm -rf qrypt-security-0.11.23-ubuntu.tgz
+# Install Qrypt Security SDK to the rpath baked into /bin/qp-vpp
+RUN mkdir -p /usr/local/lib/qrypt /usr/local/include/qrypt /tmp/qrypt-sdk && \
+    tar -xzf /tmp/qrypt-sdk.tar.gz -C /tmp/qrypt-sdk && \
+    cp -r /tmp/qrypt-sdk/linux-x86_64/c/lib/* /usr/local/lib/qrypt/ && \
+    cp -r /tmp/qrypt-sdk/linux-x86_64/c/include/* /usr/local/include/qrypt/ && \
+    rm -rf /tmp/qrypt-sdk /tmp/qrypt-sdk.tar.gz
 
 RUN apt-get update && apt-get install -y \
     git \

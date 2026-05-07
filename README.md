@@ -31,7 +31,7 @@ keep the connection up.
 ## Demo prerequisites
 
 1. Login to [Qrypt developer portal](https://portal.qrypt.com)
-2. Download the Qrypt-SDK (under Products) and save to `/qrypt-sdk/qrypt-security-0.11.23-ubuntu.tgz` (do not extract
+2. Download the Qrypt "BLAST C SDK Linux x86_64" v0.12.8 (under Changelogs) and save it to `/qrypt-sdk/QryptSecurity-c-linux-x86_64.tar.gz` (do not extract
    it)
 3. Generate a new token and put it to file `/qrypt-sdk/token`
 

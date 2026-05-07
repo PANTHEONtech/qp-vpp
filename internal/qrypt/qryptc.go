@@ -1,10 +1,10 @@
 package qrypt
 
 /*
-#cgo CFLAGS: -I/usr/local/include/qrypt
-#cgo LDFLAGS: -L/usr/local/lib/qrypt -lQryptSecurityC -Wl,-rpath=/usr/local/lib/qrypt
+#cgo CFLAGS: -I${SRCDIR}/../../qrypt-sdk/linux-x86_64/c/include
+#cgo LDFLAGS: -L${SRCDIR}/../../qrypt-sdk/linux-x86_64/c/lib -lQryptSecurityC -Wl,-rpath=/usr/local/lib/qrypt
 
-#include "qryptsecurity_c.h"
+#include "QryptSecurityC/qryptsecurity_c.h"
 #include <stdlib.h>
 */
 import "C"
@@ -13,6 +13,30 @@ import (
 )
 
 // This file contains all interactions with the CGO
+
+// Static QDEA infrastructure - temporary solution.
+// When set, the SDK skips the directory service lookup and talks to these
+// servers directly. The t_g/t_f/t_a/t_p values describe the assumed trust
+// model of this fleet (9 good, 0 faulty, 0 malicious, 1 curious).
+var staticQDEAServers = []string{
+	"qdea-1-aws-eastus.qrypt.com",
+	"qdea-2-aws-eastus.qrypt.com",
+	"qdea-3-aws-eastus.qrypt.com",
+	"qdea-4-aws-eastus.qrypt.com",
+	"qdea-5-aws-eastus.qrypt.com",
+	"qdea-6-aws-eastus.qrypt.com",
+	"qdea-7-aws-eastus.qrypt.com",
+	"qdea-8-aws-eastus.qrypt.com",
+	"qdea-9-aws-eastus.qrypt.com",
+	"qdea-10-aws-eastus.qrypt.com",
+}
+
+const (
+	staticQDEATg = 9
+	staticQDEATf = 0
+	staticQDEATa = 0
+	staticQDEATp = 1
+)
 
 // Qrypt-SDK
 type qryptAPI interface {
@@ -37,10 +61,38 @@ func newSecurity(token string) (*securityC, int) {
 	cToken := C.CString(token)
 	defer C.free(unsafe.Pointer(cToken))
 
-	ret := C.qrypt_security_initialize(
+	n := len(staticQDEAServers)
+	cServersArr := C.malloc(C.size_t(n) * C.size_t(unsafe.Sizeof(uintptr(0))))
+	defer C.free(cServersArr)
+
+	cServers := unsafe.Slice((**C.char)(cServersArr), n)
+	for i, s := range staticQDEAServers {
+		cServers[i] = C.CString(s)
+	}
+	defer func() {
+		for i := 0; i < n; i++ {
+			C.free(unsafe.Pointer(cServers[i]))
+		}
+	}()
+
+	cfg := C.client_config_t{
+		custom_http_client:   nil,
+		ca_cert_path:         nil,
+		static_servers:       (**C.char)(cServersArr),
+		static_servers_count: C.int(n),
+		static_servers_tg:    C.int(staticQDEATg),
+		static_servers_tf:    C.int(staticQDEATf),
+		static_servers_ta:    C.int(staticQDEATa),
+		static_servers_tp:    C.int(staticQDEATp),
+		auth_header_type:     C.int(C.XAPI_AUTH),
+		user_agent:           nil,
+	}
+
+	ret := C.qrypt_security_initialize_client_config(
 		&sc,
 		cToken,
 		C.size_t(len(token)),
+		cfg,
 	)
 
 	return &securityC{ptr: sc}, int(ret)

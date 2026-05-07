@@ -5,8 +5,17 @@ install-govpp-defs:
 	@./scripts/install-go-api.sh
 	@echo "GoVPP definitions installed"
 
+QRYPT_SDK_DIR := qrypt-sdk
+QRYPT_SDK_TARBALL := $(QRYPT_SDK_DIR)/QryptSecurity-c-linux-x86_64.tar.gz
+QRYPT_SDK_HEADER := $(QRYPT_SDK_DIR)/linux-x86_64/c/include/QryptSecurityC/qryptsecurity_c.h
+
+# Extract the Qrypt SDK tarball on demand so cgo can find the headers and libs
+$(QRYPT_SDK_HEADER): $(QRYPT_SDK_TARBALL)
+	@echo "Extracting Qrypt SDK"
+	@tar -xzf $(QRYPT_SDK_TARBALL) -C $(QRYPT_SDK_DIR)
+
 # Build the qp-vpp binary
-build-binary:
+build-binary: $(QRYPT_SDK_HEADER)
 	@echo Building $@
 	go build -o bin/qp-vpp ./cmd/qp-vpp
 
